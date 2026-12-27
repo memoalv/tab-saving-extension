@@ -2,19 +2,48 @@
 
 window.onload = getSessions;
 
+function storageFailed(action) {
+  if (!chrome.runtime.lastError) return false;
+
+  hideLoader();
+  M.toast({ html: 'Could not ' + action + ' sessions. Please try again.' });
+  return true;
+}
+
+function readSessions(callback) {
+  chrome.storage.local.get(["sessions"], local => {
+    if (storageFailed("load")) return;
+    // Until the first local edit, keep sessions from older versions available.
+    // An empty local array means the last session was deliberately deleted.
+    if (local.sessions !== undefined) {
+      callback(local.sessions);
+      return;
+    }
+
+    chrome.storage.sync.get(["sessions"], legacy => {
+      if (!storageFailed("load")) callback(legacy.sessions || []);
+    });
+  });
+}
+
+function writeSessions(sessions, onSuccess) {
+  chrome.storage.local.set({ sessions }, () => {
+    if (storageFailed("save")) return;
+    if (onSuccess) onSuccess();
+    getSessions();
+  });
+}
+
 function getSessions() {
-  chrome.storage.sync.get(["sessions"], sessionsLS => {
+  readSessions(sessions => {
     const collapsible = document.getElementById("collapsible");
     if (collapsible) collapsible.remove();
 
-    // if theres no data stored on LS
-    if (Object.entries(sessionsLS).length === 0 && sessionsLS.constructor === Object) {
+    if (sessions.length === 0) {
       showNoDataMsg();
-    }
-    // if there is, a collapsible will be created for each session
-    else {
+    } else {
       hideNoDataMsg();
-      addCollapsibles(sessionsLS.sessions);
+      addCollapsibles(sessions);
     }
     hideLoader();
   });
@@ -51,30 +80,12 @@ function getActiveTabs(e) {
  * @param {array} tabsURLs
  */
 function saveActiveTabs(tabsURLs) {
-  chrome.storage.sync.get(["sessions"], sessionsLS => {
-    // si no hay nada en LS se creara un nuevo arreglo para guardar sesiones
-    if (Object.entries(sessionsLS).length === 0 && sessionsLS.constructor === Object) {
-      const newSessionsObj = {
-        sessions: [],
-      };
-      newSessionsObj.sessions.push(getSessionData(tabsURLs));
-
-      chrome.storage.sync.set(newSessionsObj, () => {
-        getSessions();
-        //TODO: mostrar mensaje de guardado, usar un toast de materialize
-      });
-    }
-    // si ya existe el arreglo sesiones solo se empujara un nuevo
-    else {
-      sessionsLS.sessions.push(getSessionData(tabsURLs));
-
-      chrome.storage.sync.set(sessionsLS, () => {
-        getSessions();
-        //TODO: mostrar mensaje de guardado
-      });
-    }
-
-    hideNameForm();
+  readSessions(sessions => {
+    sessions.push(getSessionData(tabsURLs));
+    writeSessions(sessions, () => {
+      sessionNameField.value = "";
+      hideNameForm();
+    });
   });
 }
 
@@ -87,7 +98,6 @@ sessionNameField.onkeyup = getActiveTabs;
  */
 function getSessionData(tabs) {
   const sessionName = sessionNameField.value;
-  sessionNameField.value = "";
 
   const sessionData = {
     timeStamp: getMoment(),
@@ -199,8 +209,8 @@ function addCollapsibles(sessions) {
 
 function restoreTabs(i) {
   showLoader();
-  chrome.storage.sync.get(["sessions"], sessionsLS => {
-    const tabsToRestore = sessionsLS.sessions[i].tabs;
+  readSessions(sessions => {
+    const tabsToRestore = sessions[i].tabs;
 
     chrome.windows.create({
       url: tabsToRestore,
@@ -213,20 +223,9 @@ function restoreTabs(i) {
 
 function deleteSession(i) {
   showLoader();
-  chrome.storage.sync.get(["sessions"], sessionsLS => {
-    const sessions = sessionsLS.sessions;
+  readSessions(sessions => {
     sessions.splice(i, 1);
-
-    if (sessions.length > 0) {
-      chrome.storage.sync.set(sessionsLS, () => {
-        //TODO: mostrar mensaje de guardado
-        getSessions();
-      });
-    } else {
-      chrome.storage.sync.clear(() => {
-        getSessions();
-      });
-    }
+    writeSessions(sessions);
   });
 }
 
